@@ -823,6 +823,27 @@ li.note::before {
   height: 24px;
 }
     
+/* MARKET */
+.mk-top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:6px 0 10px}
+.mk-val{font-size:24px;font-weight:800;letter-spacing:-1px}
+.mk-pl{font-size:14px;font-weight:700}
+.mk-val small,.mk-pl small{font-size:10px;color:var(--mut);letter-spacing:.5px}
+.dec{font-size:.7em;opacity:.75;margin-left:1px}
+.up{color:var(--green)}.dn{color:var(--red)}
+.mk-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:12px 4px;background:none;border:0;border-bottom:1px solid var(--bd);color:var(--tx);font-size:13px;text-align:left}
+.mk-row b{font-weight:800}
+.mk-row small{display:block;color:var(--mut);font-size:11px;font-weight:500}
+.mk-row .r{text-align:right;font-weight:700;font-size:12px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex-shrink:0;padding:8px 13px;background:var(--card);color:var(--mut);border:1px solid var(--bd);border-radius:20px;font-size:12px;font-weight:700}
+.chip.on{background:var(--ac);color:#29271e;border-color:var(--ac)}
+.ch{width:100%;height:170px;display:block}
+.cv-price{font-size:30px;font-weight:800;letter-spacing:-1.5px}
+.cv-btns{display:flex;gap:12px}
+.cv-btns .btn{margin:0}
+.btn.sell{background:var(--red);color:#fff}
+
 /* DESKTOP */
 
 @media (min-width: 481px) {
@@ -885,6 +906,13 @@ li.note::before {
   </div>
 
   <div class="card">
+    <h3 style="margin:0 0 5px;font-size:15px">Market</h3>
+    <div id="mk-sum" class="mk-top"></div>
+    <div id="mk-list"></div>
+    <button class="btn alt" onclick="tab('coins')">View all coins</button>
+  </div>
+
+  <div class="card">
     <h3 style="margin:0 0 5px;font-size:15px">
       Daily reward
     </h3>
@@ -900,6 +928,25 @@ li.note::before {
 
 </section>
 
+
+  <section id="coins" class="tab" hidden>
+   <button class="back" onclick="tab('home')"><i data-lucide="arrow-left"></i></button>
+   <input id="csearch" placeholder="Search coins (e.g. ABC)" autocomplete="off" spellcheck="false">
+   <div class="chips" id="csort">
+    <button class="chip on" data-k="default">Default</button>
+    <button class="chip" data-k="gain">Top gainers</button>
+    <button class="chip" data-k="lose">Top losers</button>
+    <button class="chip" data-k="coins">Total coins</button>
+    <button class="chip" data-k="value">Total value</button>
+   </div>
+   <div id="clist"></div>
+   <button class="btn alt" id="cmore" hidden>Load more</button>
+  </section>
+
+  <section id="coin" class="tab" hidden>
+   <button class="back" onclick="tab(prevTab)"><i data-lucide="arrow-left"></i></button>
+   <div id="cv"></div>
+  </section>
 
   <section id="transfer" class="tab" hidden>
    <div id="t-menu">
@@ -1111,9 +1158,11 @@ function tab(n) {
   $$('.tab').forEach(e => {
     e.hidden = e.id !== n;
   });
-  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === n));
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === (n === 'coins' || n === 'coin' ? 'home' : n)));
   if (n === 'transfer') sub('t-menu');
   else stopScan();
+  if (n === 'home') loadMarket();
+  if (n === 'coins') loadCoins(true);
   refresh().catch(() => {});
 }
 
@@ -1338,6 +1387,136 @@ $('#chP').onclick = () => ask('Change password', [['Current password', 'password
 });
 
 $('#lo').onclick = () => out(true);
+
+// ---- Market ----
+let M = null, C = null, coinSym = null, coinRange = '1D', sortBy = 'default', prevTab = 'home';
+const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cls = v => (String(v).trim()[0] === '-' ? 'dn' : 'up');
+
+// Shows 2 decimals, the remaining digits go in parentheses: 344.6549107 -> 344.65(49107)
+function pl(v, sign = true) {
+  let s = typeof v === 'string' ? v : Number(v).toFixed(10);
+  const neg = s[0] === '-';
+  if (neg || s[0] === '+') s = s.slice(1);
+  const [i, f = ''] = s.split('.');
+  const rest = f.slice(2).replace(/0+$/, '');
+  const main = i + '.' + f.slice(0, 2).padEnd(2, '0');
+  return (neg ? '-' : sign ? '+' : '') + main + (rest ? `<span class="dec">(${rest})</span>` : '');
+}
+
+async function loadMarket() {
+  try { M = await api('market'); } catch { M = null; }
+  renderMarket();
+}
+
+function renderMarket() {
+  if (!M) {
+    $('#mk-sum').innerHTML = '<p class="note">Market unavailable</p>';
+    $('#mk-list').innerHTML = '';
+    return;
+  }
+  $('#mk-sum').innerHTML = `<div class="mk-val">${pl(M.value, false)} <small>KOINS</small></div><div class="mk-pl ${cls(M.pl)}">${pl(M.pl)} <small>KOINS</small></div>`;
+  const held = M.coins.filter(c => +c.units > 0).sort((a, b) => b.value - a.value);
+  $('#mk-list').innerHTML = held.length
+    ? held.map(c => `<button class="mk-row" data-s="${esc(c.sym)}"><b>${esc(c.sym)}</b><span class="r ${cls(c.pl)}">${pl(c.pl)} KOINS</span></button>`).join('')
+    : '<p class="note">You do not own any coins yet</p>';
+}
+
+let cOff = 0, cT;
+const coinRow = c => `<button class="mk-row" data-s="${esc(c.sym)}">
+    <span><b>${esc(c.sym)}</b><small>${esc(c.name)}${+c.units > 0 ? ' · you own ' + (+c.units).toFixed(4) : ''}</small></span>
+    <span class="r">${pl(c.price, false)}<small class="${cls(c.change)}">${c.change >= 0 ? '+' : ''}${(+c.change).toFixed(2)}%</small></span></button>`;
+
+async function loadCoins(reset) {
+  if (reset) cOff = 0;
+  try {
+    const d = await api('coins?q=' + encodeURIComponent($('#csearch').value.trim()) + '&sort=' + sortBy + '&offset=' + cOff);
+    const html = d.coins.map(coinRow).join('');
+    if (reset) $('#clist').innerHTML = html || '<p class="note">No coins found</p>';
+    else $('#clist').insertAdjacentHTML('beforeend', html);
+    cOff += d.coins.length;
+    $('#cmore').hidden = !d.more;
+  } catch (e) { toast(e.message); }
+}
+
+$('#csearch').oninput = () => { clearTimeout(cT); cT = setTimeout(() => loadCoins(true), 250); };
+$('#cmore').onclick = () => loadCoins(false);
+$('#csort').onclick = e => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  sortBy = b.dataset.k;
+  $$('#csort .chip').forEach(x => x.classList.toggle('on', x === b));
+  loadCoins(true);
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('.mk-row[data-s]');
+  if (b) openCoin(b.dataset.s);
+});
+
+async function openCoin(sym) {
+  const cur = [...$$('.tab')].find(e => !e.hidden);
+  prevTab = cur && cur.id !== 'coin' ? cur.id : 'home';
+  coinSym = sym;
+  C = null;
+  tab('coin');
+  $('#cv').innerHTML = '';
+  await loadCoin();
+}
+
+async function loadCoin() {
+  try { C = await api('coin?sym=' + encodeURIComponent(coinSym) + '&range=' + coinRange); }
+  catch (e) { return toast(e.message); }
+  renderCoin();
+}
+
+function chart(h) {
+  if (!h || h.length < 2) return '<p class="note">Not enough data yet</p>';
+  const p = h.map(x => +x[1]), mn = Math.min(...p), r = (Math.max(...p) - mn) || 1;
+  const pts = p.map((v, i) => (i / (p.length - 1) * 300).toFixed(1) + ',' + (96 - (v - mn) / r * 88).toFixed(1)).join(' ');
+  const c = p[p.length - 1] >= p[0] ? 'var(--green)' : 'var(--red)';
+  return `<svg class="ch" viewBox="0 0 300 100" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function renderCoin() {
+  const own = +C.units > 0;
+  $('#cv').innerHTML = `<div class="card">
+    <div style="font-weight:800">${esc(C.sym)} <small style="color:var(--mut);font-weight:500">${esc(C.name)}</small></div>
+    <div class="cv-price">${pl(C.price, false)} <small style="font-size:11px;color:var(--mut)">KOINS</small></div>
+    <div class="${cls(C.change)}" style="font-weight:700;font-size:12px;margin-bottom:8px">${C.change >= 0 ? '+' : ''}${(+C.change).toFixed(2)}%</div>
+    ${chart(C.history)}
+    <div class="chips" id="cr" style="margin-top:8px">${['1H', '1D', '1W', '1M', 'ALL'].map(r => `<button class="chip${r === coinRange ? ' on' : ''}" data-r="${r}">${r}</button>`).join('')}</div>
+  </div>
+  <div class="card" style="margin:17px 0">
+    <h3 style="margin:0 0 8px;font-size:15px">You own</h3>
+    ${own ? `<div class="mk-row" style="cursor:default"><span>Coins</span><span class="r">${(+C.units).toFixed(6)}</span></div>
+    <div class="mk-row" style="cursor:default"><span>Value</span><span class="r">${pl(C.value, false)} KOINS</span></div>
+    <div class="mk-row" style="cursor:default;border:0"><span>Gain / loss</span><span class="r ${cls(C.pl)}">${pl(C.pl)} KOINS</span></div>` : '<p class="note" style="text-align:left">You do not own any ' + esc(C.sym) + ' yet</p>'}
+  </div>
+  <div class="cv-btns"><button class="btn" id="buyBtn">Buy</button>${own ? '<button class="btn sell" id="sellBtn">Sell</button>' : ''}</div>`;
+  $('#cr').onclick = e => {
+    const b = e.target.closest('.chip');
+    if (b) { coinRange = b.dataset.r; loadCoin(); }
+  };
+  $('#buyBtn').onclick = () => trade('buy');
+  if (own) $('#sellBtn').onclick = () => trade('sell');
+}
+
+function trade(side) {
+  const sym = coinSym;
+  ask((side === 'buy' ? 'Buy ' : 'Sell ') + sym, [[side === 'buy' ? 'Amount in KOINS' : 'Amount in KOINS (or "all")']], async ([a]) => {
+    a = a.trim().replace(',', '.').toLowerCase();
+    if (!a) throw Error('Enter an amount');
+    await api('trade', { sym, side, amount: a });
+    toast((side === 'buy' ? 'Bought ' : 'Sold ') + sym);
+    await Promise.all([refresh(), loadMarket(), loadCoin()]);
+  });
+}
+
+setInterval(() => {
+  if (!tok || $('#app').hidden || document.hidden) return;
+  if (!$('#coin').hidden) loadCoin();
+  else if (!$('#home').hidden) loadMarket();
+}, 20000);
 
 // ---- Start ----
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
