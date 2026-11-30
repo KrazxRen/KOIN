@@ -907,9 +907,15 @@ li.note::before {
 
   <div class="card">
     <h3 style="margin:0 0 5px;font-size:15px">Market</h3>
+    <p id="mk-mood" class="note" style="text-align:left;margin:0"></p>
     <div id="mk-sum" class="mk-top"></div>
     <div id="mk-list"></div>
     <button class="btn alt" onclick="tab('coins')">View all coins</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 5px;font-size:15px">News</h3>
+    <div id="news"></div>
   </div>
 
   <div class="card">
@@ -1026,7 +1032,7 @@ li.note::before {
 
 </div>
 
-<div id="modal" hidden><div class="card"><h3 id="mt" style="margin-top:0"></h3><div id="mf"></div><p id="merr" class="err"></p>
+<div id="modal" hidden><div class="card"><h3 id="mt" style="margin-top:0"></h3><div id="mf"></div><p id="mprev" class="note" style="text-align:left"></p><p id="merr" class="err"></p>
  <button class="btn" id="ok">Save</button><button class="btn alt" onclick="$('#modal').hidden=true">Cancel</button></div></div>
 <div id="toast"></div>
 
@@ -1354,6 +1360,7 @@ function ask(title, fields, go) {
   $('#mt').textContent = title;
   $('#mf').innerHTML = '';
   $('#merr').textContent = '';
+  $('#mprev').textContent = '';
   fields.forEach(([ph, type]) => {
     const i = document.createElement('input');
     i.placeholder = ph;
@@ -1420,6 +1427,15 @@ function renderMarket() {
   $('#mk-list').innerHTML = held.length
     ? held.map(c => `<button class="mk-row" data-s="${esc(c.sym)}"><b>${esc(c.sym)}</b><span class="r ${cls(c.pl)}">${pl(c.pl)} KOINS</span></button>`).join('')
     : '<p class="note">You do not own any coins yet</p>';
+  $('#mk-mood').textContent = 'Market mood: ' + M.mood;
+  $('#news').innerHTML = newsHtml(M.news, true);
+}
+
+const ago = t => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+function newsHtml(l, link) {
+  if (!l || !l.length) return '<p class="note">No news yet</p>';
+  const t = link ? 'button' : 'div';
+  return l.map(n => `<${t} class="mk-row" ${link ? `data-s="${esc(n.sym)}"` : 'style="cursor:default"'}><span>${link ? `<b>${esc(n.sym)}</b>` : ''}<small>${esc(n.headline)} · ${ago(n.ts)}</small></span><span class="r ${n.impact >= 0 ? 'up' : 'dn'}">${n.impact >= 0 ? '+' : ''}${(n.impact * 100).toFixed(1)}%</span></${t}>`).join('');
 }
 
 let cOff = 0, cT;
@@ -1482,7 +1498,7 @@ function renderCoin() {
   $('#cv').innerHTML = `<div class="card">
     <div style="font-weight:800">${esc(C.sym)} <small style="color:var(--mut);font-weight:500">${esc(C.name)}</small></div>
     <div class="cv-price">${pl(C.price, false)} <small style="font-size:11px;color:var(--mut)">KOINS</small></div>
-    <div class="${cls(C.change)}" style="font-weight:700;font-size:12px;margin-bottom:8px">${C.change >= 0 ? '+' : ''}${(+C.change).toFixed(2)}%</div>
+    <div class="${cls(C.change)}" style="font-weight:700;font-size:12px;margin-bottom:8px">${C.change >= 0 ? '+' : ''}${(+C.change).toFixed(2)}% · ${C.mood}</div>
     ${chart(C.history)}
     <div class="chips" id="cr" style="margin-top:8px">${['1H', '1D', '1W', '1M', 'ALL'].map(r => `<button class="chip${r === coinRange ? ' on' : ''}" data-r="${r}">${r}</button>`).join('')}</div>
   </div>
@@ -1492,7 +1508,8 @@ function renderCoin() {
     <div class="mk-row" style="cursor:default"><span>Value</span><span class="r">${pl(C.value, false)} KOINS</span></div>
     <div class="mk-row" style="cursor:default;border:0"><span>Gain / loss</span><span class="r ${cls(C.pl)}">${pl(C.pl)} KOINS</span></div>` : '<p class="note" style="text-align:left">You do not own any ' + esc(C.sym) + ' yet</p>'}
   </div>
-  <div class="cv-btns"><button class="btn" id="buyBtn">Buy</button>${own ? '<button class="btn sell" id="sellBtn">Sell</button>' : ''}</div>`;
+  <div class="cv-btns"><button class="btn" id="buyBtn">Buy</button>${own ? '<button class="btn sell" id="sellBtn">Sell</button>' : ''}</div>
+  <div class="card" style="margin-top:17px"><h3 style="margin:0 0 5px;font-size:15px">News</h3>${newsHtml(C.news, false)}</div>`;
   $('#cr').onclick = e => {
     const b = e.target.closest('.chip');
     if (b) { coinRange = b.dataset.r; loadCoin(); }
@@ -1510,6 +1527,19 @@ function trade(side) {
     toast((side === 'buy' ? 'Bought ' : 'Sold ') + sym);
     await Promise.all([refresh(), loadMarket(), loadCoin()]);
   });
+  let qt;
+  $('#mf input').oninput = e => {
+    clearTimeout(qt);
+    const v = e.target.value.trim().replace(',', '.').toLowerCase();
+    if (!v) return ($('#mprev').textContent = '');
+    qt = setTimeout(async () => {
+      try {
+        const d = await api('quote?sym=' + sym + '&side=' + side + '&amount=' + encodeURIComponent(v));
+        $('#mprev').textContent = d.units ? (side === 'buy' ? 'You get ≈ ' + d.units.toFixed(2) + ' ' + sym : 'Sells ≈ ' + d.units.toFixed(2) + ' ' + sym + ' for ' + d.koins.toFixed(2) + ' KOINS') +
+          ' · fee ' + d.fee.toFixed(2) + ' · price ' + (d.impact >= 0 ? '+' : '') + d.impact.toFixed(2) + '%' : '';
+      } catch { $('#mprev').textContent = ''; }
+    }, 300);
+  };
 }
 
 setInterval(() => {
